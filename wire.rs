@@ -44,6 +44,7 @@ pub fn encode(m: &FeedMsg) -> String {
         FeedMsg::Event(Event::Level { asset, side, cents, size }) => json!({"t":"lvl","a":asset,"side":side_s(*side),"c":cents,"z":size}),
         FeedMsg::Event(Event::Trade { asset, cents, size, side }) => json!({"t":"trd","a":asset,"c":cents,"z":size,"side":side_s(*side)}),
         FeedMsg::Heartbeat | FeedMsg::Rtt(_) => json!({"t":"hb"}),
+        FeedMsg::ChainStatus(x) => json!({"t":"cs","x":x}),
         FeedMsg::Status(x) => json!({"t":"st","x":x}),
         FeedMsg::Chainlink { t, price } => json!({"t":"cl","ts":t,"p":price}),
         FeedMsg::Kline(c) => json!({"t":"k","ts":c.t,"o":c.o,"h":c.h,"l":c.l,"c":c.c}),
@@ -63,6 +64,7 @@ pub fn decode(text: &str) -> Option<FeedMsg> {
         "trd" => FeedMsg::Event(Event::Trade { asset: s("a")?, cents: u("c")? as u8, size: f("z")?, side: side_p(v.get("side"))? }),
         "hb" => FeedMsg::Heartbeat,
         "st" => FeedMsg::Status(s("x")?),
+        "cs" => FeedMsg::ChainStatus(s("x")?),
         "cl" => FeedMsg::Chainlink { t: f("ts")?, price: f("p")? },
         "k" => FeedMsg::Kline(Candle { t: u("ts")?, o: f("o")?, h: f("h")?, l: f("l")?, c: f("c")? }),
         _ => return None,
@@ -87,6 +89,7 @@ mod tests {
         roundtrip(FeedMsg::Event(Event::Trade { asset: "D".into(), cents: 46, size: 219.2, side: Side::Buy }));
         roundtrip(FeedMsg::Heartbeat);
         roundtrip(FeedMsg::Status("привет".into()));
+        roundtrip(FeedMsg::ChainStatus("диагностика".into()));
         roundtrip(FeedMsg::Chainlink { t: 1_700_000_000.5, price: 45371.44 });
         roundtrip(FeedMsg::Kline(Candle { t: 1_700_000_040, o: 1.0, h: 3.0, l: 0.5, c: 2.0 }));
     }
