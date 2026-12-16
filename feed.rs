@@ -26,6 +26,8 @@ pub enum FeedMsg {
     Kline(Candle),
     /// Пинг до relay (мс): только при работе через Railway.
     Rtt(u64),
+    /// Диагностика потока Chainlink (показывается на графике, если цен нет).
+    ChainStatus(String),
 }
 
 fn set_timeout(ws: &mut tungstenite::WebSocket<MaybeTlsStream<TcpStream>>, d: Duration) {
