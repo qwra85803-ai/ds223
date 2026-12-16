@@ -107,20 +107,50 @@ pub fn spawn_binance(coin: Coin, tx: Sender<FeedMsg>, stop: Arc<AtomicBool>) {
 pub fn spawn_chainlink(coin: Coin, tx: Sender<FeedMsg>, stop: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         let sym = chainlink_symbol(coin);
-        let sub = format!(
-            r#"{{"action":"subscribe","subscriptions":[{{"topic":"crypto_prices_chainlink","type":"*","filters":"{{\"symbol\":\"{sym}\"}}"}}]}}"#
-        );
+        let mut variant = 0u32;
         while !stop.load(Ordering::Relaxed) {
-            let r = ws_session("wss://ws-live-data.polymarket.com", &[sub.clone()], Some((&|| "PING".to_string(), Duration::from_secs(5))), &stop, None, &mut |t| {
+            // Формат 0 — как в официальном SDK (фильтр строкой). Формат 1 — без фильтра, отбираем сами.
+            let sub = if variant % 2 == 0 {
+                format!(r#"{{"action":"subscribe","subscriptions":[{{"topic":"crypto_prices_chainlink","type":"*","filters":"{{\"symbol\":\"{sym}\"}}"}}]}}"#)
+            } else {
+                r#"{"action":"subscribe","subscriptions":[{"topic":"crypto_prices_chainlink","type":"*"}]}"#.to_string()
+            };
+            let started = std::time::Instant::now();
+            let mut last_report = std::time::Instant::now();
+            let (mut frames, mut ticks) = (0u32, 0u32);
+            let mut sample = String::new();
+            let mut gave_up = false;
+            let _ = tx.send(FeedMsg::ChainStatus(format!("Chainlink: подключаюсь (формат {})…", variant % 2)));
+            let r = ws_session("wss://ws-live-data.polymarket.com", &[sub], Some((&|| "PING".to_string(), Duration::from_secs(5))), &stop, None, &mut |t| {
+                frames += 1;
+                if sample.is_empty() && t != "PONG" {
+                    sample = t.chars().take(140).collect();
+                }
                 for (ts, price) in parse_chainlink(t, &sym) {
+                    ticks += 1;
                     if tx.send(FeedMsg::Chainlink { t: ts, price }).is_err() {
                         return false;
                     }
                 }
+                if ticks > 0 {
+                    if last_report.elapsed() >= Duration::from_secs(20) {
+                        last_report = std::time::Instant::now();
+                        let _ = tx.send(FeedMsg::ChainStatus(format!("Chainlink: работает, цен {ticks}")));
+                    }
+                } else if started.elapsed() >= Duration::from_secs(10) {
+                    gave_up = true;
+                    return false;
+                } else if last_report.elapsed() >= Duration::from_secs(4) {
+                    last_report = std::time::Instant::now();
+                    let _ = tx.send(FeedMsg::ChainStatus(format!("Chainlink: кадров {frames}, цен 0. Пример: {sample}")));
+                }
                 true
             });
-            if let Err(e) = r {
-                let _ = tx.send(FeedMsg::Status(format!("Chainlink: {e}")));
+            if gave_up {
+                let _ = tx.send(FeedMsg::ChainStatus(format!("Chainlink: за 10 с нет цен (кадров {frames}). Пример: {sample}. Пробую другой формат…")));
+                variant += 1;
+            } else if let Err(e) = r {
+                let _ = tx.send(FeedMsg::ChainStatus(format!("Chainlink: {e}; переподключение…")));
                 std::thread::sleep(Duration::from_secs(2));
             }
         }
