@@ -52,6 +52,18 @@ pub fn ws_session(
     deadline_unix: Option<u64>,
     on_text: &mut dyn FnMut(&str) -> bool,
 ) -> Result<(), String> {
+    ws_session_out(url, subs, ping, stop, deadline_unix, &mut |t, _out| on_text(t))
+}
+
+/// То же, но обработчик может поставить в очередь сообщения для отправки (например, подписку после входа).
+pub fn ws_session_out(
+    url: &str,
+    subs: &[String],
+    ping: Option<(&dyn Fn() -> String, Duration)>,
+    stop: &AtomicBool,
+    deadline_unix: Option<u64>,
+    on_text: &mut dyn FnMut(&str, &mut Vec<String>) -> bool,
+) -> Result<(), String> {
     let (mut ws, _) = tungstenite::connect(url).map_err(|e| format!("подключение: {e}"))?;
     set_timeout(&mut ws, Duration::from_millis(200));
     for s in subs {
@@ -71,7 +83,12 @@ pub fn ws_session(
         }
         match ws.read() {
             Ok(Message::Text(t)) => {
-                if !on_text(&t) {
+                let mut out: Vec<String> = Vec::new();
+                let keep = on_text(&t, &mut out);
+                for m in out {
+                    ws.send(Message::Text(m)).map_err(|e| format!("отправка: {e}"))?;
+                }
+                if !keep {
                     return Ok(());
                 }
             }
@@ -120,6 +137,24 @@ pub fn spawn_live(coin: Coin, w: Window, tx: Sender<FeedMsg>, stop: Arc<AtomicBo
                 },
             };
             let _ = tx.send(FeedMsg::Market(info.clone()));
+            // Цену-цель сайт публикует не сразу: доспрашиваем несколько раз.
+            if info.price_to_beat.is_none() {
+                let (tx2, stop2, info2) = (tx.clone(), stop.clone(), info.clone());
+                std::thread::spawn(move || {
+                    for _ in 0..30 {
+                        std::thread::sleep(Duration::from_secs(3));
+                        if stop2.load(Ordering::Relaxed) || market::now_unix() >= info2.end {
+                            return;
+                        }
+                        if let Ok(m) = market::discover(coin, w, info2.start) {
+                            if m.price_to_beat.is_some() {
+                                let _ = tx2.send(FeedMsg::Market(m));
+                                return;
+                            }
+                        }
+                    }
+                });
+            }
             // Следующее окно ищем заранее, чтобы на смене окна не было паузы.
             let slot: Arc<Mutex<Option<MarketInfo>>> = Arc::new(Mutex::new(None));
             {
