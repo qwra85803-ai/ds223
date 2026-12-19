@@ -22,12 +22,12 @@ impl Rng {
     }
 }
 
-pub const UP: &str = "DEMO_UP";
-pub const DOWN: &str = "DEMO_DOWN";
+pub const UP: &str = "1001";
+pub const DOWN: &str = "1002";
 
 pub fn demo_market(w: Window) -> MarketInfo {
     let start = market::window_start(market::now_unix(), w);
-    MarketInfo { slug: "demo".into(), start, end: start + w.secs(), up_token: UP.into(), down_token: DOWN.into() }
+    MarketInfo { slug: "demo".into(), start, end: start + w.secs(), up_token: UP.into(), down_token: DOWN.into(), up_pos: Some("2001".into()), down_pos: Some("2002".into()), price_to_beat: None }
 }
 
 fn base_price(c: Coin) -> f64 {
