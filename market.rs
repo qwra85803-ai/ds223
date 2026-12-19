@@ -70,6 +70,11 @@ pub struct MarketInfo {
     pub end: u64,
     pub up_token: String,
     pub down_token: String,
+    /// Идентификаторы позиций (рынки нового протокола V2); для обычных рынков их нет.
+    pub up_pos: Option<String>,
+    pub down_pos: Option<String>,
+    /// Цена, от которой считается «выше/ниже» (если сайт уже её опубликовал).
+    pub price_to_beat: Option<f64>,
 }
 
 pub fn now_unix() -> u64 {
@@ -105,12 +110,23 @@ pub fn parse_event(v: &Value, start: u64, w: Window, slug: &str) -> Result<Marke
         return Err(format!("неожиданный формат: tokens={}, outcomes={}", tokens.len(), outcomes.len()));
     }
     let up_idx = outcomes.iter().position(|o| o.eq_ignore_ascii_case("up")).ok_or("нет исхода Up")?;
+    let positions = str_list(m.get("positionIds"));
+    let (up_pos, down_pos) = if positions.len() == 2 { (Some(positions[up_idx].clone()), Some(positions[1 - up_idx].clone())) } else { (None, None) };
+    let num_any = |v: Option<&Value>| match v {
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::String(s)) => s.parse::<f64>().ok(),
+        _ => None,
+    };
+    let price_to_beat = num_any(ev.get("eventMetadata").and_then(|x| x.get("priceToBeat"))).or_else(|| num_any(m.get("eventMetadata").and_then(|x| x.get("priceToBeat"))));
     Ok(MarketInfo {
         slug: slug.to_string(),
         start,
         end: start + w.secs(),
         up_token: tokens[up_idx].clone(),
         down_token: tokens[1 - up_idx].clone(),
+        up_pos,
+        down_pos,
+        price_to_beat,
     })
 }
 
@@ -140,5 +156,16 @@ mod tests {
         .unwrap();
         let m = parse_event(&v, 100, Window::M5, "s").unwrap();
         assert_eq!((m.up_token.as_str(), m.down_token.as_str(), m.end), ("T_UP", "T_DOWN", 400));
+        assert!(m.up_pos.is_none() && m.price_to_beat.is_none());
+    }
+
+    #[test]
+    fn parses_position_ids_and_price_to_beat() {
+        let v: Value = serde_json::from_str(
+            r#"[{"eventMetadata":{"priceToBeat":45326.64},"markets":[{"clobTokenIds":"[\"A\",\"B\"]","positionIds":"[\"PA\",\"PB\"]","outcomes":"[\"Down\",\"Up\"]"}]}]"#,
+        )
+        .unwrap();
+        let m = parse_event(&v, 100, Window::M5, "s").unwrap();
+        assert_eq!((m.up_token.as_str(), m.up_pos.as_deref(), m.down_pos.as_deref(), m.price_to_beat), ("B", Some("PB"), Some("PA"), Some(45326.64)));
     }
 }
